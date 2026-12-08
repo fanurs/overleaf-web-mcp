@@ -17,7 +17,7 @@ import type { ReadFileResult, WriteFileResult, WriteMode } from './documents.js'
 import { normalizeProjectPath } from './tree.js'
 
 interface SectionDocuments {
-  readFile(projectId: string, filePath: string): Promise<ReadFileResult>
+  readFile(projectId: string, filePath: string): Promise<Pick<ReadFileResult, 'content' | 'revision'>>
   writeFile(
     projectId: string,
     filePath: string,

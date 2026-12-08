@@ -13,6 +13,7 @@ import { parseOperationInput } from '../../src/contracts/parse.js'
 import { readBoundedBody } from '../../src/core/bounded-body.js'
 import { createCloudRuntime } from './runtime.js'
 import { runEditTest, type EditTestResult } from './self-test.js'
+import { listGitProject, parseGitProject, withGitSnapshot, type GitProject } from './git-project.js'
 import { openViewLink } from './view-link.js'
 
 const viewerTools = new Set<RemoteTool>([
@@ -24,13 +25,15 @@ const viewerTools = new Set<RemoteTool>([
   'get_section_content',
 ])
 
-interface SessionData {
+interface WebSession {
   access?: 'view-link'
   jar: string
   projectId: string
   verifiedAt?: number
   editTest?: EditTestResult
 }
+
+type SessionData = WebSession | (GitProject & { verifiedAt: number; editTest?: never })
 
 export interface SessionStorage {
   get(key: string): Promise<EncryptedSession | undefined>
@@ -44,6 +47,8 @@ const SAFE_CODES = new Set([
   'SESSION_TOO_LARGE',
   'SESSION_EMPTY',
   'PROJECT_ID_INVALID',
+  'GIT_URL_INVALID',
+  'GIT_TOKEN_REQUIRED',
   'VIEW_LINK_INVALID',
   'VIEW_LINK_UNAVAILABLE',
   'ROOT_DOCUMENT_MISSING',
@@ -94,8 +99,8 @@ export class SessionController {
       call: async (name: RemoteTool, input: unknown) => {
         const data = await this.#load()
         if (!data) throw new McpError('AUTH_EXPIRED', 'No Overleaf session is saved. Open the connection setup page.')
-        if (data.access === 'view-link' && !viewerTools.has(name)) {
-          throw new McpError('POLICY_DENIED', 'This project was connected with a viewer link. Only reading is enabled.')
+        if ((data.access === 'git' || data.access === 'view-link') && !viewerTools.has(name)) {
+          throw new McpError('POLICY_DENIED', 'Only reading is enabled for this connection.')
         }
         if (!('readOnlyHint' in OPERATIONS[name].annotations) && data.editTest?.status !== 'passed') {
           throw new McpError(
@@ -103,8 +108,19 @@ export class SessionController {
             'Complete the disposable editing test on the setup page before editing or compiling through ChatGPT.'
           )
         }
+        if (data.access === 'git' && name === 'list_projects')
+          return await listGitProject(data, parseOperationInput(name, input))
         const parsedInput = parseOperationInput(name, input)
         if ('localPath' in parsedInput) throw new McpError('POLICY_DENIED', 'Server disk paths are not available.')
+        if (data.access === 'git') {
+          if (!('projectId' in parsedInput) || parsedInput.projectId !== data.projectId)
+            throw new McpError('POLICY_DENIED', 'Only the connected project can be read.')
+          return await withGitSnapshot(data, async snapshot => {
+            if (!Object.hasOwn(snapshot, name)) throw new McpError('POLICY_DENIED', 'Only reading is enabled.')
+            const call = snapshot[name as keyof typeof snapshot] as (args: unknown) => Promise<unknown>
+            return await call(parsedInput)
+          })
+        }
         const jar = await CookieJar.deserialize(data.jar)
         let runtime: Awaited<ReturnType<typeof createCloudRuntime>> | undefined
         try {
@@ -162,6 +178,12 @@ export class SessionController {
           await this.storage.delete('session')
           return json({ linked: false })
         }
+        if (path === '/api/git-link') {
+          const project = parseGitProject(await boundedJson(request, 2048))
+          await withGitSnapshot(project, snapshot => snapshot.probe())
+          await this.#save({ ...project, verifiedAt: Date.now() })
+          return json({ linked: true, verified: true, access: 'git' })
+        }
         if (path === '/api/view-link') {
           const input = await boundedJson(request, 2048)
           const { jar, projectId } = await openViewLink(
@@ -191,6 +213,11 @@ export class SessionController {
           const saved = await this.storage.get('session')
           if (!saved) return json({ code: 'SESSION_REQUIRED' }, 409)
           const data = JSON.parse(await decryptSession(saved, this.secret, this.owner)) as SessionData
+          if (data.access === 'git') {
+            const result = await withGitSnapshot(data, snapshot => snapshot.probe())
+            await this.#save({ ...data, verifiedAt: Date.now() })
+            return json(result)
+          }
           const jar = await CookieJar.deserialize(data.jar)
           try {
             const result = await this.probe(jar, data.projectId, data.access === 'view-link')
@@ -204,7 +231,7 @@ export class SessionController {
         if (path === '/api/edit-test') {
           const data = await this.#load()
           if (!data) return json({ code: 'SESSION_REQUIRED' }, 409)
-          if (data.access === 'view-link') return json({ code: 'VIEW_ONLY' }, 403)
+          if (data.access === 'view-link' || data.access === 'git') return json({ code: 'VIEW_ONLY' }, 403)
           if (data.editTest?.status === 'passed') return json(data.editTest)
           if (data.editTest && !data.editTest.trashed)
             return json({ code: 'TEST_REVIEW_REQUIRED', editTest: data.editTest }, 409)
