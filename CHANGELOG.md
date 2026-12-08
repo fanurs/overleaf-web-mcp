@@ -13,6 +13,11 @@ below. Before 1.0.0, a minor or patch release could change them, and each such c
 
 ### Added
 
+- The private Cloudflare adapter accepts Overleaf Git credentials for read-only access to
+  one project. In Git mode, `read_file` returns `protocol: "git"` and a Git blob revision.
+  Both it and `get_project_tree` report `trackChangesActive: null` because Git does not
+  expose the live editor setting.
+
 - The private Cloudflare adapter exposes authenticated Streamable HTTP at `/mcp`, with
   `connection_status` and eleven existing operations for listing the connected project,
   reading its tree/text/sections, creating text files, revision-checked edits, and compilation/logs.

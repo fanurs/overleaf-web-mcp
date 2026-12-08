@@ -22,7 +22,7 @@ class Element {
     if (name === 'href') this.href = ''
   }
 }
-function page(initial: object, probeResult?: object) {
+function page(initial: object, probeResult?: object, hash = '') {
   const nodes = new Map<string, Element>()
   const node = (id: string) => {
     if (!nodes.has(id)) nodes.set(id, new Element())
@@ -32,6 +32,14 @@ function page(initial: object, probeResult?: object) {
   const timers: Array<() => Promise<void>> = []
   const clocks: Array<() => void> = []
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === '/api/git-link') {
+      expect(JSON.parse(init?.body as string)).toEqual({
+        url: 'https://git.overleaf.com/' + 'a'.repeat(24),
+        token: 'test-token',
+      })
+      Object.assign(status, { access: 'git', linked: true })
+      return Response.json({ linked: true, verified: true })
+    }
     if (path === '/api/view-link') {
       expect(init?.method).toBe('POST')
       expect(JSON.parse(init?.body as string)).toEqual({ url: 'https://www.overleaf.com/read/abcdefghijkl' })
@@ -44,7 +52,7 @@ function page(initial: object, probeResult?: object) {
   })
   const context = createContext({
     document: { querySelector: node, querySelectorAll: () => [], createElement: () => new Element() },
-    window: { open: vi.fn(), addEventListener: vi.fn() },
+    window: { location: { hash }, open: vi.fn(), addEventListener: vi.fn() },
     URL,
     Date,
     fetch,
@@ -69,9 +77,19 @@ function page(initial: object, probeResult?: object) {
 }
 
 describe('connection setup page', () => {
+  it('prefills the selected Git project, clears the token after connecting, and hides editing', async () => {
+    const test = page({ linked: false }, undefined, '#git-project=' + 'a'.repeat(24))
+    await vi.waitFor(() => expect(test.node('#result').textContent).toContain('Git URL'))
+    expect(test.node('#git-url').value).toBe('https://git.overleaf.com/' + 'a'.repeat(24))
+    test.node('#git-token').value = 'test-token'
+    await test.node('#connect-git').onclick!()
+    expect(test.node('#git-token').value).toBe('')
+    expect(test.node('#result').textContent).toContain('ChatGPT can read this project')
+    expect(test.node('#edit-test').hidden).toBe(true)
+  })
   it('connects a viewer in one action, clears the private link and hides the edit test', async () => {
     const test = page({ linked: false })
-    await vi.waitFor(() => expect(test.node('#result').textContent).toContain('Paste your Overleaf viewer link'))
+    await vi.waitFor(() => expect(test.node('#result').textContent).toContain('Enter your Overleaf Git URL'))
     test.node('#view-link').value = 'https://www.overleaf.com/read/abcdefghijkl'
     await test.node('#connect-view').onclick!()
     expect(test.node('#view-link').value).toBe('')

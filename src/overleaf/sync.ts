@@ -249,7 +249,7 @@ const TEXT_EXTENSIONS = new Set([
 ])
 const TEXT_FILE_NAMES = new Set(['latexmkrc', '.latexmkrc', 'makefile', 'gnumakefile'])
 
-function isTextFileName(name: string): boolean {
+export function isTextFileName(name: string): boolean {
   const lower = name.toLowerCase()
   if (TEXT_FILE_NAMES.has(lower)) return true
   const dot = lower.lastIndexOf('.')

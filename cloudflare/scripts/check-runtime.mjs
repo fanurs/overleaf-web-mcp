@@ -1,3 +1,4 @@
+import { gitFixture } from '../test/git-fixture.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -6,6 +7,7 @@ import { exportJWK, generateKeyPair, SignJWT } from 'jose'
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare'
 
 // Exercise the production bundle in workerd without an account or a real session.
+const gitRemote = gitFixture()
 const origin = 'https://overleaf.example'
 const issuer = 'https://fixture.cloudflareaccess.com'
 const { publicKey, privateKey } = await generateKeyPair('RS256')
@@ -19,6 +21,7 @@ const options = {
   compatibilityFlags: ['nodejs_compat'],
   durableObjects: { SESSIONS: { className: 'OverleafSession', useSQLite: true } },
   outboundService(request) {
+    if (new URL(request.url).origin === 'https://git.overleaf.com') return gitRemote.fetch(request)
     assert.equal(request.url, `${issuer}/cdn-cgi/access/certs`, 'Unexpected outbound request')
     keyRequests++
     return Response.json(keys)
@@ -73,7 +76,11 @@ try {
   }
   async function json(path, assertion, body, status = 200, requestOrigin = origin) {
     const response = await request(path, assertion, body, requestOrigin)
-    assert.equal(response.status, status, path)
+    assert.equal(
+      response.status,
+      status,
+      response.status === status ? path : path + ' ' + (await response.clone().text())
+    )
     assert.equal(response.headers.get('cache-control'), 'no-store')
     return await response.json()
   }
@@ -165,10 +172,41 @@ try {
   assert.equal((await json('/api/unlink', ownerA, {})).linked, false)
   assert.equal((await json('/api/status', ownerA)).linked, false)
   assert.equal((await json('/api/probe', ownerA, {}, 409)).code, 'SESSION_REQUIRED')
+  const projectId = gitRemote.projectId
+  const gitInput = { url: 'git clone ' + gitRemote.url.replace('https://', 'https://git@'), token: gitRemote.token }
+  assert.equal((await json('/api/git-link', ownerA, gitInput)).access, 'git')
+  assert.equal((await json('/api/git-link', ownerA, { ...gitInput, token: 'wrong' }, 400)).code, 'AUTH_EXPIRED')
+  const connected = await json('/api/status', ownerA)
+  assert.equal(connected.access, 'git')
+  assert.ok(!JSON.stringify(connected).includes(gitRemote.token))
+  assert.equal((await json('/api/edit-test', ownerA, {}, 403)).code, 'VIEW_ONLY')
+  const gitCall = async (name, args) => (await rpc(await mcp(ownerA, 'tools/call', { name, arguments: args }))).result
+  assert.deepEqual(
+    (await gitCall('list_projects', {})).structuredContent.projects.map(p => p.id),
+    [projectId]
+  )
+  assert.ok(
+    (await gitCall('get_project_tree', { projectId })).structuredContent.entities.some(e => e.path === 'main.tex')
+  )
+  assert.match(
+    (await gitCall('read_file', { projectId, filePath: 'chapters/body.tex' })).structuredContent.content,
+    /Initial fixture/u
+  )
+  assert.match((await gitCall('get_full_document', { projectId })).structuredContent.text, /Initial fixture/u)
+  const beforeGitCalls = gitRemote.calls.length
+  assert.match(
+    JSON.stringify(await gitCall('read_file', { projectId: 'd'.repeat(24), filePath: 'main.tex' })),
+    /POLICY_DENIED/u
+  )
+  assert.match(JSON.stringify(await gitCall('compile_project', { projectId })), /POLICY_DENIED/u)
+  assert.equal(gitRemote.calls.length, beforeGitCalls)
+  assert.equal((await json('/api/status', ownerB)).linked, false)
+  assert.equal((await json('/api/unlink', ownerA, {})).linked, false)
   assert.ok(keyRequests > 0, 'The Worker must verify the assertion using the fixture keys')
   console.log(
     'Cloudflare runtime check passed: authentication, routing, isolated SQLite sessions, link/unlink, origin checks.'
   )
 } finally {
   await runtime.dispose()
+  gitRemote.close()
 }
