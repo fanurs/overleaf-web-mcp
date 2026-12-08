@@ -29,6 +29,15 @@ saved privately, without document content. An interrupted/ambiguous creation is 
 repeated. Review the reported project before retrying a test that did not confirm cleanup.
 Trash can be emptied by the owner later; the test never permanently deletes anything.
 
+## Connect one project for reading
+
+Copy the viewer link from the project's **Share** dialog in Overleaf. On the private
+[setup page](https://overleaf-mcp.fanurs.com/connect), paste it into **Overleaf viewer link**
+and click **Connect project for reading**. The project address in the editor's address bar
+does not grant access. The Worker opens the link as a fresh anonymous visitor and verifies
+it can read a text document before saving the connection. This mode only reads the shared
+project and requires no extension or editing test. Paste the viewer link only on the setup page.
+
 ## Deploy this checkpoint
 
 Use `fanurs/overleaf-web-mcp`, branch `release/1.3.0-cloudflare`. The GitHub branch contains

@@ -23,19 +23,17 @@ const unavailable = (): Promise<never> =>
   Promise.reject(new McpError('POLICY_DENIED', 'This operation is not enabled on the remote server.'))
 
 /** One call owns its runtime; its caller must close it in finally. No disk session or idle daemon. */
-export async function createCloudRuntime(jar: CookieJar, projectId?: string) {
+export async function createCloudRuntime(jar: CookieJar, projectId?: string, viewOnly = false) {
+  if (viewOnly && !projectId) throw new McpError('POLICY_DENIED', 'A viewer link requires a project.')
   // An empty allowlist is used only by the explicit disposable test. Creating its own project
   // adds that ID to this runtime's policy; it can never touch the connected manuscript.
   const policy = await AccessPolicy.create({
     allowedProjects: projectId ? [projectId] : [],
     localReadRoots: [],
     localWriteRoots: [],
-    allowedEffects: [
-      'overleaf-read',
-      'overleaf-write',
-      'compile',
-      ...(projectId ? [] : (['project-lifecycle'] as const)),
-    ],
+    allowedEffects: viewOnly
+      ? ['overleaf-read']
+      : ['overleaf-read', 'overleaf-write', 'compile', ...(projectId ? [] : (['project-lifecycle'] as const))],
   })
   const fetcher = overleafFetcher(jar)
   const csrf = { token: undefined as string | undefined }
@@ -48,14 +46,16 @@ export async function createCloudRuntime(jar: CookieJar, projectId?: string) {
     fetcher,
     persistSetCookies: async (url, values) => await mergeCookies(jar, url, values),
   })
-  const bootstrap = parseBootstrapMeta(await (await http.request('GET', '/project')).text())
+  const bootstrap = parseBootstrapMeta(
+    await (await http.request('GET', viewOnly ? `/project/${projectId}` : '/project')).text()
+  )
   csrf.token = requireCsrfToken(bootstrap)
   const connections = new ProjectConnectionCache({
     capacity: 1,
     idleTtlMs: 1000,
     beforeConnect: id => policy.assertProject(id),
-    factory: async id =>
-      await openProjectConnection({
+    factory: async id => {
+      const connection = await openProjectConnection({
         baseUrl: OVERLEAF_ORIGIN,
         projectId: id,
         jar,
@@ -65,9 +65,33 @@ export async function createCloudRuntime(jar: CookieJar, projectId?: string) {
         fetcher,
         ...(bootstrap.userId === undefined ? {} : { currentUserId: bootstrap.userId }),
         webSocketFactory: (url, options) => new WorkerWebSocket(url, options.headers),
-      }),
+      })
+      if (viewOnly && connection.permissionsLevel !== 'readOnly') {
+        connection.close()
+        throw new McpError('POLICY_DENIED', 'Overleaf did not grant viewer access to this project.')
+      }
+      return connection
+    },
   })
-  const account = new AccountApi(http, policy)
+  // Anonymous viewers have a project page but no account dashboard.
+  const listing =
+    viewOnly && projectId
+      ? {
+          postJson: () =>
+            connections.withConnection(projectId, connection =>
+              Promise.resolve({
+                projects: [
+                  {
+                    id: projectId,
+                    name: typeof connection.project.name === 'string' ? connection.project.name : projectId,
+                    accessLevel: 'readOnly',
+                  },
+                ],
+              })
+            ),
+        }
+      : http
+  const account = new AccountApi(listing, policy)
   const documents = new DocumentsApi(connections, {
     maxDocLength: Math.min(bootstrap.maxDocLength ?? 200000, 200000),
     maxUpdateChars: 10000,

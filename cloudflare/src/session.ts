@@ -13,8 +13,19 @@ import { parseOperationInput } from '../../src/contracts/parse.js'
 import { readBoundedBody } from '../../src/core/bounded-body.js'
 import { createCloudRuntime } from './runtime.js'
 import { runEditTest, type EditTestResult } from './self-test.js'
+import { openViewLink } from './view-link.js'
+
+const viewerTools = new Set<RemoteTool>([
+  'list_projects',
+  'get_project_tree',
+  'read_file',
+  'get_full_document',
+  'get_sections',
+  'get_section_content',
+])
 
 interface SessionData {
+  access?: 'view-link'
   jar: string
   projectId: string
   verifiedAt?: number
@@ -33,6 +44,8 @@ const SAFE_CODES = new Set([
   'SESSION_TOO_LARGE',
   'SESSION_EMPTY',
   'PROJECT_ID_INVALID',
+  'VIEW_LINK_INVALID',
+  'VIEW_LINK_UNAVAILABLE',
   'ROOT_DOCUMENT_MISSING',
   'NO_READABLE_DOCUMENT',
   'SESSION_KEY_INVALID',
@@ -71,6 +84,7 @@ export class SessionController {
         return {
           linked: !!data,
           projectId: data?.projectId,
+          access: data?.access,
           readVerifiedAt: data?.verifiedAt,
           editingVerified: data?.editTest?.status === 'passed',
           cloudBrowserSeconds: 0,
@@ -80,6 +94,9 @@ export class SessionController {
       call: async (name: RemoteTool, input: unknown) => {
         const data = await this.#load()
         if (!data) throw new McpError('AUTH_EXPIRED', 'No Overleaf session is saved. Open the connection setup page.')
+        if (data.access === 'view-link' && !viewerTools.has(name)) {
+          throw new McpError('POLICY_DENIED', 'This project was connected with a viewer link. Only reading is enabled.')
+        }
         if (!('readOnlyHint' in OPERATIONS[name].annotations) && data.editTest?.status !== 'passed') {
           throw new McpError(
             'POLICY_DENIED',
@@ -91,7 +108,7 @@ export class SessionController {
         const jar = await CookieJar.deserialize(data.jar)
         let runtime: Awaited<ReturnType<typeof createCloudRuntime>> | undefined
         try {
-          runtime = await createCloudRuntime(jar, data.projectId)
+          runtime = await createCloudRuntime(jar, data.projectId, data.access === 'view-link')
           const call = runtime.service[name] as (args: unknown) => Promise<unknown>
           return await call(parsedInput)
         } finally {
@@ -126,6 +143,7 @@ export class SessionController {
             mode: 'remote-mcp',
             projectId: data?.projectId,
             verifiedAt: data?.verifiedAt,
+            access: data?.access,
             editTest: data?.editTest,
             hostedLogin: false,
             usage: await readLoginHistory(this.storage, this.secret, this.owner),
@@ -144,6 +162,20 @@ export class SessionController {
           await this.storage.delete('session')
           return json({ linked: false })
         }
+        if (path === '/api/view-link') {
+          const input = await boundedJson(request, 2048)
+          const { jar, projectId } = await openViewLink(
+            input && typeof input === 'object' && 'url' in input ? input.url : undefined
+          )
+          await this.probe(jar, projectId, true)
+          await this.#save({
+            access: 'view-link',
+            projectId,
+            jar: JSON.stringify(await jar.serialize()),
+            verifiedAt: Date.now(),
+          })
+          return json({ linked: true, verified: true, access: 'view-link' })
+        }
         if (path === '/api/link') {
           const input = await boundedJson(request)
           if (typeof input !== 'object' || input === null) return json({ code: 'INVALID_INPUT' }, 400)
@@ -161,7 +193,7 @@ export class SessionController {
           const data = JSON.parse(await decryptSession(saved, this.secret, this.owner)) as SessionData
           const jar = await CookieJar.deserialize(data.jar)
           try {
-            const result = await this.probe(jar, data.projectId)
+            const result = await this.probe(jar, data.projectId, data.access === 'view-link')
             data.verifiedAt = Date.now()
             return json(result)
           } finally {
@@ -172,6 +204,7 @@ export class SessionController {
         if (path === '/api/edit-test') {
           const data = await this.#load()
           if (!data) return json({ code: 'SESSION_REQUIRED' }, 409)
+          if (data.access === 'view-link') return json({ code: 'VIEW_ONLY' }, 403)
           if (data.editTest?.status === 'passed') return json(data.editTest)
           if (data.editTest && !data.editTest.trashed)
             return json({ code: 'TEST_REVIEW_REQUIRED', editTest: data.editTest }, 409)

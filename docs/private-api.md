@@ -357,3 +357,18 @@ its message says to check `auth_status`. A project page that names a signed-in u
 `details.kind: "response_shape"`, not `AUTH_EXPIRED`. A `joinProjectResponse` without the fields
 this release reads is `PROTOCOL_UNSUPPORTED` with `details.kind: "response_shape"` and
 `details.event: "joinProject"`, and its socket is closed.
+
+## Anonymous viewers in the Cloudflare adapter
+
+| Method and route | Sent | Read | Used by |
+| --- | --- | --- | --- |
+| `GET /read/:token` | anonymous visitor request | CSRF metadata | legacy viewer link |
+| `POST /read/:token/grant` | `confirmedByUser: false`, `tokenHashPrefix` | `grantAnonymousAccess: "readOnly"`, relative project destination | legacy viewer link |
+| `GET /project/:id/share` | anonymous visitor request | CSRF metadata | sharing link |
+| `POST /project/:id/share/validate` | `token` from the fragment | `valid: true`, `redirect: true` | sharing link |
+| `GET /project/:id` | visitor with access to this project | CSRF metadata | viewer bootstrap |
+
+Both flows start with a fresh visitor session and require a read-only project join and a
+successful document read before replacing the saved connection. The joined project supplies
+its own listing. Overleaf implements the grants in `TokenAccessController.mjs` and
+`CollaboratorsInviteController.mjs`.

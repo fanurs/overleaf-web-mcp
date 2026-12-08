@@ -17,7 +17,7 @@ export interface ProbeResult {
 }
 
 /** Reads one document through the upstream protocol engine. Never writes or changes the compile root. */
-export async function runProbe(jar: CookieJar, projectId: string): Promise<ProbeResult> {
+export async function runProbe(jar: CookieJar, projectId: string, viewOnly = false): Promise<ProbeResult> {
   if (!/^[a-f0-9]{24}$/u.test(projectId)) throw new Error('PROJECT_ID_INVALID')
   const fetcher = overleafFetcher(jar)
   const http = new OverleafHttpClient({
@@ -28,7 +28,7 @@ export async function runProbe(jar: CookieJar, projectId: string): Promise<Probe
     fetcher,
     persistSetCookies: async (url, values) => await mergeCookies(jar, url, values),
   })
-  const response = await http.request('GET', '/project')
+  const response = await http.request('GET', viewOnly ? `/project/${projectId}` : '/project')
   const bootstrap = parseBootstrapMeta(await response.text())
   requireCsrfToken(bootstrap)
   const connection = await openProjectConnection({
@@ -42,6 +42,7 @@ export async function runProbe(jar: CookieJar, projectId: string): Promise<Probe
     webSocketFactory: (url, options) => new WorkerWebSocket(url, options.headers),
   })
   try {
+    if (viewOnly && connection.permissionsLevel !== 'readOnly') throw new Error('VIEW_LINK_UNAVAILABLE')
     // A readable project need not report an explicit compile root. Select only an actual
     // editable document in its joined tree, never a binary file, folder, or invented ID.
     const documents = connection.getTree().filter(entity => entity.type === 'doc')

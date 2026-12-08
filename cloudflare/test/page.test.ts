@@ -31,7 +31,13 @@ function page(initial: object, probeResult?: object) {
   const status = initial
   const timers: Array<() => Promise<void>> = []
   const clocks: Array<() => void> = []
-  const fetch = vi.fn(async (path: string) => {
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === '/api/view-link') {
+      expect(init?.method).toBe('POST')
+      expect(JSON.parse(init?.body as string)).toEqual({ url: 'https://www.overleaf.com/read/abcdefghijkl' })
+      Object.assign(status, { access: 'view-link', linked: true })
+      return Response.json({ linked: true, verified: true })
+    }
     if (path === '/api/status') return Response.json(status)
     if (path === '/api/probe') return Response.json(probeResult)
     throw new Error('Unexpected request: ' + path)
@@ -62,7 +68,17 @@ function page(initial: object, probeResult?: object) {
   }
 }
 
-describe('helper-only setup page', () => {
+describe('connection setup page', () => {
+  it('connects a viewer in one action, clears the private link and hides the edit test', async () => {
+    const test = page({ linked: false })
+    await vi.waitFor(() => expect(test.node('#result').textContent).toContain('Paste your Overleaf viewer link'))
+    test.node('#view-link').value = 'https://www.overleaf.com/read/abcdefghijkl'
+    await test.node('#connect-view').onclick!()
+    expect(test.node('#view-link').value).toBe('')
+    expect(test.node('#result').textContent).toContain('ChatGPT can read this project')
+    expect(test.node('#edit-test').hidden).toBe(true)
+  })
+
   it('ignores legacy pending login state without polling, timers or launch controls', async () => {
     const test = page({
       linked: true,
