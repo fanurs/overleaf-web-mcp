@@ -83,7 +83,9 @@ try {
   const page = await request('/connect', ownerA)
   assert.equal(page.status, 200)
   assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/u)
-  assert.match(await page.text(), /Overleaf connection/u)
+  assert.match(await page.text(), /Connect project for reading/u)
+  assert.equal((await json('/api/view-link', ownerA, { url: 'not-a-link' }, 400)).code, 'VIEW_LINK_INVALID')
+  assert.equal((await request('/api/view-link', ownerA, {}, 'https://other.example')).status, 403)
   assert.match(await (await request('/setup.js', ownerA)).text(), /api\/status/u)
   for (const path of ['/connect/login', '/login.js']) {
     assert.equal((await request(path)).status, 401)

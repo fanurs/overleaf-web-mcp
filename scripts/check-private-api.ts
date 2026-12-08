@@ -132,14 +132,23 @@ export interface DeclaredPath {
 
 /**
  * The paths a router file declares. A path passed straight to `webRouter.get(...)` and the like
- * carries its method. One held in a variable or looped over, as Overleaf does for the upload
- * route and the dashboard, is still a path literal and carries none. A path passed straight to
+ * carries its method. A literal in an array passed to the router by a for-of loop also carries its method.
+ * A path held in an unmatched variable carries none. A path passed straight to
  * another router, such as the private API's, is left out.
  */
 export function declaredPaths(source: string): DeclaredPath[] {
   const direct = new Map<number, { router: string; method: string }>()
   for (const match of source.matchAll(/\b(\w+)\.(get|post|put|patch|delete)\(\s*(?=['"`]\/)/gu)) {
     direct.set(match.index + match[0].length, { router: match[1]!, method: match[2]!.toUpperCase() })
+  }
+  // The editor GET and project DELETE share a path. Overleaf registers the editor routes
+  // from an array, so retain the method for those literals just as for a direct call.
+  const loop = /for\s*\(const\s+(\w+)\s+of\s+\[([^\]]*)\]\s*\)\s*\{\s*(\w+)\.(get|post|put|patch|delete)\(\s*\1\s*,/gu
+  for (const match of source.matchAll(loop)) {
+    const arrayStart = match.index + match[0].indexOf('[') + 1
+    for (const item of match[2]!.matchAll(/(['"`])(\/[^'"`\s]*)\1/gu)) {
+      direct.set(arrayStart + item.index, { router: match[3]!, method: match[4]!.toUpperCase() })
+    }
   }
   const paths: DeclaredPath[] = []
   for (const match of source.matchAll(/(['"`])(\/[^'"`\s]*)\1/gu)) {

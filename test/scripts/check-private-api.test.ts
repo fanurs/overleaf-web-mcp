@@ -132,13 +132,27 @@ describe('matching against Overleaf source', () => {
     const declared = declaredPaths(FIXTURE_SOURCES[WEB_ROUTER]! + '\n' + FIXTURE_SOURCES[EDITOR_ROUTER]!)
     expect(declared).toEqual(
       expect.arrayContaining([
-        { path: '/project' },
+        { path: '/project', method: 'GET' },
         { path: '/project/:Project_id/rename', method: 'POST' },
         { path: '/Project/:Project_id/upload' },
         { path: '/project/:Project_id/doc/:entity_id', method: 'DELETE' },
       ])
     )
     expect(declared.some(entry => entry.path.endsWith('/changes/reject'))).toBe(false)
+  })
+
+  test('recognizes the editor GET declared by a loop alongside a direct DELETE', () => {
+    const routes = declaredPaths(`
+      for (const route of [
+        '/Project/:Project_id', '/Project/:Project_id/:role',
+      ]) {
+        webRouter.get(route, showEditor)
+      }
+      webRouter.delete('/Project/:Project_id', deleteProject)
+    `)
+    expect(routeDeclared(route('GET', '/Project/:id'), routes)).toBe(true)
+    expect(routeDeclared(route('DELETE', '/Project/:id'), routes)).toBe(true)
+    expect(routeDeclared(route('POST', '/Project/:id'), routes)).toBe(false)
   })
 
   test('reports a route whose path survives only under another method', () => {

@@ -147,7 +147,7 @@ describe('retired cloud-browser login', () => {
     const saved = await storage.get('session')
     const oldHistory = await storage.get('usage:2026-11')
     const controller = new SessionController(storage, secret, owner)
-    const status = (await (await controller.handle(request('status'))).json()) as { usage: LoginUsage[] }
+    const status = await (await controller.handle(request('status'))).json<{ usage: LoginUsage[] }>()
     expect(status).toMatchObject({
       linked: true,
       projectId,

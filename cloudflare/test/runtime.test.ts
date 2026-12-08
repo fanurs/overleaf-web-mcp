@@ -2,11 +2,13 @@ import { CookieJar } from 'tough-cookie'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { encodeEventPacket, parseSocketPacket } from '../../src/protocol/socketio09-codec.js'
 import { applyShareJs } from '../../test/helpers/overleaf-socket.js'
+import { SessionController } from '../src/session.js'
+import type { EncryptedSession } from '../src/crypto.js'
 import { createCloudRuntime } from '../src/runtime.js'
 import { runEditTest, type EditTestResult } from '../src/self-test.js'
 
 const id = 'a'.repeat(24)
-function fixture(options: { failCompile?: boolean; failCreate?: boolean } = {}) {
+function fixture(options: { failCompile?: boolean; failCreate?: boolean; guest?: boolean; guestRole?: string } = {}) {
   let content = 'Original fixture text'
   let version = 1
   let name = 'Fixture'
@@ -26,10 +28,11 @@ function fixture(options: { failCompile?: boolean; failCreate?: boolean } = {}) 
           encodeEventPacket('joinProjectResponse', [
             {
               publicId: 'fixture.client',
-              permissionsLevel: 'owner',
+              permissionsLevel: options.guest ? (options.guestRole ?? 'readOnly') : 'owner',
               protocolVersion: 2,
               project: {
                 _id: id,
+                name,
                 rootDoc_id: 'doc',
                 rootFolder: [{ _id: 'folder', name: '', docs: [{ _id: 'doc', name: 'main.tex' }] }],
               },
@@ -70,6 +73,37 @@ function fixture(options: { failCompile?: boolean; failCreate?: boolean } = {}) 
     expect(url.origin).toBe('https://www.overleaf.com')
     expect(init?.redirect).toBe('manual')
     calls.push(url.pathname)
+    if (options.guest) {
+      const headers = new Headers(init?.headers)
+      const share = '/project/' + id + '/share'
+      const legacy = '/read/abcdefghijkl'
+      if (url.pathname === share || url.pathname === legacy) {
+        expect(headers.has('cookie')).toBe(false)
+        return new Response('<meta name="ol-csrfToken" content="fixture-csrf">', {
+          headers: { 'set-cookie': 'visitor=guest; Secure; HttpOnly; Path=/' },
+        })
+      }
+      if (url.pathname === share + '/validate' || url.pathname === legacy + '/grant') {
+        expect(headers.get('cookie')).toBe('visitor=guest')
+        expect(headers.get('x-csrf-token')).toBe('fixture-csrf')
+        expect(init?.method).toBe('POST')
+        const modern = url.pathname === share + '/validate'
+        expect(JSON.parse(init?.body as string)).toEqual(
+          modern ? { token: 'test-token' } : { tokenHashPrefix: '#abc123', confirmedByUser: false }
+        )
+        return Response.json(
+          modern
+            ? { valid: true, redirect: true }
+            : {
+                grantAnonymousAccess: 'readOnly',
+                redirect: '/project/' + id,
+              }
+        )
+      }
+      expect(headers.get('cookie')).toBe('visitor=guest')
+      if (url.pathname === '/project/' + id) return new Response('<meta name="ol-csrfToken" content="guest-csrf">')
+      if (!url.pathname.startsWith('/socket.io/')) throw new Error('Unexpected guest request')
+    }
     if (url.pathname === '/project')
       return new Response(
         '<meta name="ol-user_id" content="fixture-owner"><meta name="ol-csrfToken" content="fixture-csrf">'
@@ -114,6 +148,70 @@ function fixture(options: { failCompile?: boolean; failCreate?: boolean } = {}) 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Cloudflare runtime through the real HTTP, service and OT engines', () => {
+  it.each(['/read/abcdefghijkl#abc123', '/project/' + id + '/share#test-token'])(
+    'connects a viewer, lists and reads only the shared project through MCP (%s)',
+    async path => {
+      const server = fixture({ guest: true })
+      let saved: EncryptedSession | undefined
+      const controller = new SessionController(
+        {
+          get: async key => (key === 'session' ? saved : undefined),
+          put: async (_key, value) => {
+            saved = value
+          },
+          delete: async () => {
+            saved = undefined
+          },
+        },
+        'ab'.repeat(32),
+        'owner'
+      )
+      const send = (route: string, body?: unknown) =>
+        controller.handle(
+          new Request(
+            'https://fixture.invalid' + route,
+            body === undefined
+              ? {}
+              : {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json, text/event-stream',
+                    'MCP-Protocol-Version': '2025-06-18',
+                  },
+                  body: JSON.stringify(body),
+                }
+          )
+        )
+      const call = async (name: string, args: unknown) =>
+        await (
+          await send('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
+        ).text()
+      const linked = await send('/api/view-link', { url: 'https://www.overleaf.com' + path })
+      expect(await linked.json()).toMatchObject({ linked: true, verified: true, access: 'view-link' })
+      expect(await (await send('/api/status')).json()).toMatchObject({ projectId: id, access: 'view-link' })
+      expect(await call('list_projects', {})).toContain('Fixture')
+      expect(await call('get_project_tree', { projectId: id })).toContain('main.tex')
+      expect(await call('read_file', { projectId: id, filePath: 'main.tex' })).toContain('Original fixture text')
+      expect(await call('read_file', { projectId: 'b'.repeat(24), filePath: 'main.tex' })).toContain('POLICY_DENIED')
+      const before = server.calls.length
+      expect(
+        await call('write_file', { projectId: id, filePath: 'main.tex', revision: 'initial', content: 'change' })
+      ).toContain('POLICY_DENIED')
+      expect(await call('compile_project', { projectId: id })).toContain('POLICY_DENIED')
+      expect((await send('/api/edit-test', {})).status).toBe(403)
+      expect(server.calls).toHaveLength(before)
+      expect(server.writes()).toBe(0)
+      expect(server.calls).not.toContain('/api/project')
+      const previous = saved
+      // A subsequent grant can succeed while the project's read probe fails. Keep the original.
+      fixture({ guest: true, guestRole: 'owner' })
+      expect((await send('/api/view-link', { url: 'https://www.overleaf.com' + path })).status).toBe(400)
+      expect(saved).toBe(previous)
+      expect(server.sockets.every(socket => socket.readyState === 3)).toBe(true)
+    }
+  )
+
   it('filters projects, reads and verifies an edit, refuses stale revisions and other projects, and closes sockets', async () => {
     const server = fixture()
     const runtime = await createCloudRuntime(new CookieJar(), id)
