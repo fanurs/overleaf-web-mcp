@@ -33,7 +33,9 @@ interface WebSession {
   editTest?: EditTestResult
 }
 
-type SessionData = WebSession | (GitProject & { verifiedAt: number; editTest?: never })
+type SessionData = WebSession | (GitProject & { verifiedAt: number; writeVerifiedAt?: number; editTest?: never })
+
+const gitWrites = new Set<RemoteTool>(['create_file', 'write_file', 'write_section'])
 
 export interface SessionStorage {
   get(key: string): Promise<EncryptedSession | undefined>
@@ -91,7 +93,8 @@ export class SessionController {
           projectId: data?.projectId,
           access: data?.access,
           readVerifiedAt: data?.verifiedAt,
-          editingVerified: data?.editTest?.status === 'passed',
+          editingVerified: data?.access === 'git' ? !!data.writeVerifiedAt : data?.editTest?.status === 'passed',
+          ...(data?.access === 'git' ? { gitEditing: 'untracked', compilationAvailable: false } : {}),
           cloudBrowserSeconds: 0,
           setupUrl: 'https://overleaf-mcp.fanurs.com/connect',
         }
@@ -99,27 +102,52 @@ export class SessionController {
       call: async (name: RemoteTool, input: unknown) => {
         const data = await this.#load()
         if (!data) throw new McpError('AUTH_EXPIRED', 'No Overleaf session is saved. Open the connection setup page.')
-        if ((data.access === 'git' || data.access === 'view-link') && !viewerTools.has(name)) {
-          throw new McpError('POLICY_DENIED', 'Only reading is enabled for this connection.')
+        if (name === 'read_file' && input && typeof input === 'object' && 'byteOffset' in input) {
+          if (data.access !== 'git')
+            throw new McpError('INVALID_ARGUMENT', 'Asset byte ranges require a Git connection.')
+          const { byteOffset, ...fileInput } = input
+          if (typeof byteOffset !== 'number' || !Number.isSafeInteger(byteOffset) || byteOffset < 0)
+            throw new McpError('INVALID_ARGUMENT', 'Invalid asset byte offset.')
+          const file = parseOperationInput('read_file', fileInput)
+          if (file.projectId !== data.projectId)
+            throw new McpError('POLICY_DENIED', 'Only the selected project can be read.')
+          return await withGitSnapshot(data, s => s.read_file(file, byteOffset))
         }
+        const parsedInput = parseOperationInput(name, input)
+        if ('localPath' in parsedInput) throw new McpError('POLICY_DENIED', 'Server disk paths are not available.')
+        if (data.access === 'git') {
+          if (name === 'list_projects')
+            return await listGitProject(data, parseOperationInput(name, input), !!data.writeVerifiedAt)
+          if (!('projectId' in parsedInput) || parsedInput.projectId !== data.projectId)
+            throw new McpError('POLICY_DENIED', 'Only the connected project is accessible.')
+          if (!viewerTools.has(name) && !gitWrites.has(name))
+            throw new McpError('POLICY_DENIED', 'The Git connection supports document reads and untracked edits only.')
+          if ('writeMode' in parsedInput && parsedInput.writeMode === 'tracked')
+            throw new McpError('REVIEW_UNSUPPORTED', 'Git does not support tracked changes.')
+          let verified = false
+          const result = await withGitSnapshot(
+            data,
+            async snapshot => {
+              if (!Object.hasOwn(snapshot, name)) throw new McpError('POLICY_DENIED', 'Unsupported Git operation.')
+              const call = snapshot[name as keyof typeof snapshot] as (args: unknown) => Promise<unknown>
+              return await call(parsedInput)
+            },
+            gitWrites.has(name)
+              ? () => {
+                  verified = true
+                }
+              : undefined
+          )
+          if (verified && !data.writeVerifiedAt) await this.#save({ ...data, writeVerifiedAt: Date.now() })
+          return result
+        }
+        if (data.access === 'view-link' && !viewerTools.has(name))
+          throw new McpError('POLICY_DENIED', 'Only reading is enabled for this connection.')
         if (!('readOnlyHint' in OPERATIONS[name].annotations) && data.editTest?.status !== 'passed') {
           throw new McpError(
             'POLICY_DENIED',
             'Complete the disposable editing test on the setup page before editing or compiling through ChatGPT.'
           )
-        }
-        if (data.access === 'git' && name === 'list_projects')
-          return await listGitProject(data, parseOperationInput(name, input))
-        const parsedInput = parseOperationInput(name, input)
-        if ('localPath' in parsedInput) throw new McpError('POLICY_DENIED', 'Server disk paths are not available.')
-        if (data.access === 'git') {
-          if (!('projectId' in parsedInput) || parsedInput.projectId !== data.projectId)
-            throw new McpError('POLICY_DENIED', 'Only the connected project can be read.')
-          return await withGitSnapshot(data, async snapshot => {
-            if (!Object.hasOwn(snapshot, name)) throw new McpError('POLICY_DENIED', 'Only reading is enabled.')
-            const call = snapshot[name as keyof typeof snapshot] as (args: unknown) => Promise<unknown>
-            return await call(parsedInput)
-          })
         }
         const jar = await CookieJar.deserialize(data.jar)
         let runtime: Awaited<ReturnType<typeof createCloudRuntime>> | undefined
@@ -161,6 +189,7 @@ export class SessionController {
             verifiedAt: data?.verifiedAt,
             access: data?.access,
             editTest: data?.editTest,
+            ...(data?.access === 'git' ? { writeVerifiedAt: data.writeVerifiedAt } : {}),
             hostedLogin: false,
             usage: await readLoginHistory(this.storage, this.secret, this.owner),
             serverTime: Date.now(),
@@ -231,7 +260,9 @@ export class SessionController {
         if (path === '/api/edit-test') {
           const data = await this.#load()
           if (!data) return json({ code: 'SESSION_REQUIRED' }, 409)
-          if (data.access === 'view-link' || data.access === 'git') return json({ code: 'VIEW_ONLY' }, 403)
+          if (data.access === 'git')
+            return json({ protocol: 'git', editing: 'untracked', verified: !!data.writeVerifiedAt })
+          if (data.access === 'view-link') return json({ code: 'VIEW_ONLY' }, 403)
           if (data.editTest?.status === 'passed') return json(data.editTest)
           if (data.editTest && !data.editTest.trashed)
             return json({ code: 'TEST_REVIEW_REQUIRED', editTest: data.editTest }, 409)

@@ -41,17 +41,22 @@ export function gitFixture() {
       calls.push(request.method)
       if (request.headers.get('authorization') !== 'Basic ' + btoa('git:' + token))
         return new Response(null, { status: 401 })
-      if (request.method === 'GET' && request.url === url + '/info/refs?service=git-upload-pack') {
-        const refs = command(['upload-pack', '--stateless-rpc', '--advertise-refs', dir])
-        return new Response(new Blob(['001e# service=git-upload-pack\n0000', Uint8Array.from(refs).buffer]), {
-          headers: { 'Content-Type': 'application/x-git-upload-pack-advertisement' },
+      const service = request.url.endsWith('git-receive-pack') ? 'git-receive-pack' : 'git-upload-pack'
+      const cmd = ['-c', 'receive.denyCurrentBranch=updateInstead', service.slice(4), '--stateless-rpc']
+      if (request.method === 'GET') {
+        assert.equal(request.url, url + '/info/refs?service=' + service)
+        const line = '# service=' + service + '\n'
+        const prefix = (line.length + 4).toString(16).padStart(4, '0') + line + '0000'
+        const refs = command([...cmd, '--advertise-refs', dir])
+        return new Response(new Blob([prefix, Uint8Array.from(refs).buffer]), {
+          headers: { 'Content-Type': 'application/x-' + service + '-advertisement' },
         })
       }
-      assert.equal(request.url, url + '/git-upload-pack')
+      assert.equal(request.url, url + '/' + service)
       assert.equal(request.method, 'POST')
-      const pack = command(['upload-pack', '--stateless-rpc', dir], new Uint8Array(await request.arrayBuffer()))
+      const pack = command([...cmd, dir], new Uint8Array(await request.arrayBuffer()))
       return new Response(Uint8Array.from(pack).buffer, {
-        headers: { 'Content-Type': 'application/x-git-upload-pack-result' },
+        headers: { 'Content-Type': 'application/x-' + service + '-result' },
       })
     },
     close() {
