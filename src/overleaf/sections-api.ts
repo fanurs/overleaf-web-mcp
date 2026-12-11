@@ -16,15 +16,16 @@ import { normalizeLf } from '../core/text.js'
 import type { ReadFileResult, WriteFileResult, WriteMode } from './documents.js'
 import { normalizeProjectPath } from './tree.js'
 
-interface SectionDocuments {
+interface SectionDocuments<WriteResult extends object> {
   readFile(projectId: string, filePath: string): Promise<Pick<ReadFileResult, 'content' | 'revision'>>
+  validateRevision?: (token: string) => unknown
   writeFile(
     projectId: string,
     filePath: string,
     revision: string,
     content: string,
     writeMode?: WriteMode
-  ): Promise<WriteFileResult>
+  ): Promise<WriteResult>
 }
 
 /** The project tree as the flattener needs it: entities and the configured root document. */
@@ -150,12 +151,15 @@ function sectionNotFound(sectionId: string, followIncludes: boolean): McpError {
   return new McpError('NOT_FOUND', `Section ${sectionId} was not found.${hint}`)
 }
 
-export class SectionsApi {
-  readonly #documents: SectionDocuments
+export class SectionsApi<WriteResult extends object = WriteFileResult> {
+  readonly #documents: SectionDocuments<WriteResult>
   readonly #getProjectTree: ProjectTreeReader
   readonly #policy: AccessPolicy
 
-  constructor(documents: SectionDocuments, options: { getProjectTree: ProjectTreeReader; policy?: AccessPolicy }) {
+  constructor(
+    documents: SectionDocuments<WriteResult>,
+    options: { getProjectTree: ProjectTreeReader; policy?: AccessPolicy }
+  ) {
     this.#documents = documents
     this.#getProjectTree = options.getProjectTree
     this.#policy = options.policy ?? AccessPolicy.permissive
@@ -241,7 +245,7 @@ export class SectionsApi {
     content: string,
     writeMode: WriteMode = 'untracked',
     options: SectionOptions = {}
-  ): Promise<WriteFileResult & { filePath?: string }> {
+  ): Promise<WriteResult & { filePath?: string }> {
     // Both paths read before they write, so both effects are checked before any request.
     this.#policy.assertProject(projectId)
     this.#policy.assertEffect('overleaf-read', 'overleaf-write')
@@ -254,7 +258,8 @@ export class SectionsApi {
       // caller should learn that the file changed, not that the section is gone.
       if (read.revision !== revision) {
         // A token that is not a revision at all is a malformed call, as on the single-file path.
-        decodeRevision(revision)
+        const validate = this.#documents.validateRevision ?? decodeRevision
+        validate(revision)
         throw new McpError(
           'REVISION_CONFLICT',
           `${named!.filePath} is not at the revision given: it changed since the sections were listed, or the revision is another file's. List the sections again with followIncludes: true and pass the section's revision.`,

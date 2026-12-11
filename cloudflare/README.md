@@ -5,6 +5,8 @@ This is Fanurs' private Cloudflare adapter for ChatGPT. The authenticated endpoi
 The setup page is `https://overleaf-mcp.fanurs.com/connect`. A server deployment alone does
 not connect ChatGPT. Managed OAuth and the ChatGPT plugin connection must also be completed.
 
+The Git connection supports revision-checked, untracked text writes wherever the selected project allows a Git push. Previously linked projects do not need to reconnect. Git does not expose Overleaf compilation or tracked changes. See [Git access](git-access.md).
+
 It exposes `connection_status`, `list_projects`, `get_project_tree`, `read_file`, `write_file`,
 `create_file`, `get_full_document`, `get_sections`, `get_section_content`, `write_section`,
 `compile_project`, and `get_compile_log`. Only the project selected by the saved setup session

@@ -13,8 +13,9 @@ below. Before 1.0.0, a minor or patch release could change them, and each such c
 
 ### Added
 
-- The private Cloudflare adapter accepts Overleaf Git credentials for read-only access to
-  one project. In Git mode, `read_file` returns `protocol: "git"` and a Git blob revision.
+- The private Cloudflare adapter accepts Overleaf Git credentials for access to
+  one project. In Git mode, `read_file` returns `protocol: "git"` and a file-scoped Git revision. Untracked document creation, full-file, targeted and section edits use a verified fast-forward push.
+  Git figure reads return bounded base64 chunks of the original PDF, PNG, or JPEG for local builds.
   Both it and `get_project_tree` report `trackChangesActive: null` because Git does not
   expose the live editor setting.
 
@@ -25,7 +26,7 @@ below. Before 1.0.0, a minor or patch release could change them, and each such c
   server disk paths, account management, deletion, and uploads are not exposed. Every call
   closes its Overleaf sockets and persists renewed cookies. Both legacy and modern MCP
   requests are supported without an idle session stream.
-- Editing and compilation stay locked until an explicit disposable-project test passes.
+- Web-session editing and compilation stay locked until an explicit disposable-project test passes.
   This test creates its own project under an initially empty allowlist, verifies reading,
   one edit, stale-revision refusal and one compile, and moves the project to Trash. Its
   private progress persists across interruptions; interrupted creation is never repeated

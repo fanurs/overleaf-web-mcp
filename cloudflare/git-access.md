@@ -1,4 +1,4 @@
-# Read an Overleaf project through Git
+# Read and edit an Overleaf project through Git
 
 Open the project in Overleaf and select **Integrations → Git**. Copy the clone command.
 In [Overleaf Account Settings](https://www.overleaf.com/user/settings), generate a Git
@@ -9,9 +9,14 @@ credential. To disconnect, remove the saved connection. To revoke the token, del
 in Overleaf Account Settings.
 
 The token grants the same Git access across projects that the collaborator already has.
-The Worker restricts requests to Git's download service for the selected project. It uses a
+The Worker uses Git only for the selected project. It uses a
 temporary, request-local snapshot of the current branch tip. Each document operation sees
 one snapshot. Transfers are limited to 20 MiB, trees to 10,000 entries, and text files
 to 200,000 characters. Git omits Overleaf's compile settings and live track-changes state.
 For full-document reads, specify the main TeX path if it is not `main.tex` and there are
-multiple candidates. This mode supports reading only.
+multiple candidates. An existing Git connection also supports `create_file`, `write_file` and `write_section` if
+Overleaf grants push access. Use a fresh file revision for edits. Each change commits one text
+file to the existing branch and verifies the remote result. An intervening edit stops the push.
+Tracked changes and Overleaf compilation are unavailable over Git. Viewer links remain read-only.
+
+For a local TeX build, read PDF, PNG and JPEG assets with `read_file`. Decode its base64 `content`. If `nextByteOffset` is present, pass it as `byteOffset` on the next read and verify the same revision before joining the bytes.

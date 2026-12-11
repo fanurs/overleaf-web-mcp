@@ -8,8 +8,11 @@ function bytes(value: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(value), char => char.charCodeAt(0))
 }
 
-function base64(value: ArrayBuffer | Uint8Array): string {
-  return btoa(String.fromCharCode(...new Uint8Array(value instanceof ArrayBuffer ? value : value.buffer)))
+export function base64(value: ArrayBuffer | Uint8Array): string {
+  const bytes = value instanceof Uint8Array ? value : new Uint8Array(value)
+  let characters = ''
+  for (let i = 0; i < bytes.length; i += 8192) characters += String.fromCharCode(...bytes.subarray(i, i + 8192))
+  return btoa(characters)
 }
 
 async function importKey(secret: string): Promise<CryptoKey> {

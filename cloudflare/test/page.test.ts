@@ -77,14 +77,14 @@ function page(initial: object, probeResult?: object, hash = '') {
 }
 
 describe('connection setup page', () => {
-  it('prefills the selected Git project, clears the token after connecting, and hides editing', async () => {
+  it('prefills the selected Git project, clears the token after connecting, and describes Git edits', async () => {
     const test = page({ linked: false }, undefined, '#git-project=' + 'a'.repeat(24))
     await vi.waitFor(() => expect(test.node('#result').textContent).toContain('Git URL'))
     expect(test.node('#git-url').value).toBe('https://git.overleaf.com/' + 'a'.repeat(24))
     test.node('#git-token').value = 'test-token'
     await test.node('#connect-git').onclick!()
     expect(test.node('#git-token').value).toBe('')
-    expect(test.node('#result').textContent).toContain('ChatGPT can read this project')
+    expect(test.node('#result').textContent).toContain('ChatGPT can read and edit text files')
     expect(test.node('#edit-test').hidden).toBe(true)
   })
   it('connects a viewer in one action, clears the private link and hides the edit test', async () => {

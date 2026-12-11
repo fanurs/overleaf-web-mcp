@@ -179,7 +179,7 @@ try {
   const connected = await json('/api/status', ownerA)
   assert.equal(connected.access, 'git')
   assert.ok(!JSON.stringify(connected).includes(gitRemote.token))
-  assert.equal((await json('/api/edit-test', ownerA, {}, 403)).code, 'VIEW_ONLY')
+  assert.equal((await json('/api/edit-test', ownerA, {})).verified, false)
   const gitCall = async (name, args) => (await rpc(await mcp(ownerA, 'tools/call', { name, arguments: args }))).result
   assert.deepEqual(
     (await gitCall('list_projects', {})).structuredContent.projects.map(p => p.id),
@@ -193,12 +193,41 @@ try {
     /Initial fixture/u
   )
   assert.match((await gitCall('get_full_document', { projectId })).structuredContent.text, /Initial fixture/u)
+  const asset = (await gitCall('read_file', { projectId, filePath: 'figure.png', byteOffset: 1 })).structuredContent
+  assert.equal(asset?.content, 'wP8=')
+  assert.equal(asset?.totalBytes, 3)
+  const draft = { projectId, filePath: 'draft.tex' }
+  const created = (await gitCall('create_file', { ...draft, content: '\\section{Start}\nOriginal\n' }))
+    .structuredContent
+  assert.equal(created?.protocol, 'git', 'The runtime must push and verify the new Git file.')
+  const edited = (
+    await gitCall('write_file', {
+      ...draft,
+      revision: created.revision,
+      edits: [{ oldText: 'Original', newText: 'Changed' }],
+    })
+  ).structuredContent
+  assert.equal(edited?.writeMode, 'untracked')
+  assert.match((await gitCall('read_file', draft)).structuredContent.content, /Changed/u)
+  assert.equal((await gitCall('connection_status', {})).structuredContent.editingVerified, true)
+  assert.match(
+    JSON.stringify(await gitCall('write_file', { ...draft, revision: created.revision, content: 'stale' })),
+    /REVISION_CONFLICT/u
+  )
+  assert.match(JSON.stringify(await gitCall('create_file', { ...draft, content: 'overwrite' })), /REVISION_CONFLICT/u)
   const beforeGitCalls = gitRemote.calls.length
   assert.match(
     JSON.stringify(await gitCall('read_file', { projectId: 'd'.repeat(24), filePath: 'main.tex' })),
     /POLICY_DENIED/u
   )
   assert.match(JSON.stringify(await gitCall('compile_project', { projectId })), /POLICY_DENIED/u)
+  assert.match(JSON.stringify(await gitCall('create_file', { ...draft, projectId: 'd'.repeat(24) })), /POLICY_DENIED/u)
+  assert.match(
+    JSON.stringify(
+      await gitCall('write_file', { ...draft, revision: edited.revision, content: 'tracked', writeMode: 'tracked' })
+    ),
+    /REVIEW_UNSUPPORTED/u
+  )
   assert.equal(gitRemote.calls.length, beforeGitCalls)
   assert.equal((await json('/api/status', ownerB)).linked, false)
   assert.equal((await json('/api/unlink', ownerA, {})).linked, false)

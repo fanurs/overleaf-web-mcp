@@ -8,7 +8,7 @@ export const SETUP_HTML = `<!doctype html>
 <input id="git-url" type="text" placeholder="Paste from Overleaf → Integrations → Git" autocomplete="off" spellcheck="false">
 <label for="git-token">Overleaf Git token</label>
 <input id="git-token" type="password" autocomplete="off" spellcheck="false">
-<small>Generate a token in <a href="https://www.overleaf.com/user/settings" target="_blank" rel="noreferrer">Overleaf Account Settings</a>. The token can access your Git-enabled projects. This private server encrypts it and uses it only to read the project above.</small>
+<small>Generate a token in <a href="https://www.overleaf.com/user/settings" target="_blank" rel="noreferrer">Overleaf Account Settings</a>. The token can access your Git-enabled projects. This private server encrypts it and uses it only for the selected project. ChatGPT can read and edit text files if your Overleaf account can push to that project.</small>
 <button class="primary" id="connect-git">Connect with Git</button>
 <details><summary>Connect with a viewer link instead</summary>
 <p>In Overleaf, open the project and click <strong>Share</strong>. Copy the viewer link for this project and paste it here.</p>
@@ -18,7 +18,7 @@ export const SETUP_HTML = `<!doctype html>
 <pre id="result" role="status" aria-live="polite">Checking connection...</pre>
 <button id="probe">Test connection</button><button id="unlink">Remove saved connection</button>
 </section>
-<details><summary>Account setup for editing</summary>
+<details><summary>Web-session setup for tracked edits and compilation</summary>
 <h2>1. Choose a project</h2>
 <label for="project">Overleaf project URL</label><input id="project" type="url" placeholder="https://www.overleaf.com/project/...">
 <small>Paste the URL from your open Overleaf project. The connection test does not change its documents.</small>
@@ -88,11 +88,12 @@ async function call(path,body){
 async function refresh(announce=false){
  const value=await call('/api/status');if(!value)return;
  if(value.projectId&&!document.querySelector('#project').value)document.querySelector('#project').value='https://www.overleaf.com/project/'+value.projectId;
- const readOnly=value.access==='view-link'||value.access==='git';
- document.querySelector('#edit-test').hidden=readOnly;
- document.querySelector('#edit-result').textContent=readOnly?'Connected for reading only.':value.editTest?JSON.stringify(value.editTest,null,2):'Not run yet.';
+ const readOnly=value.access==='view-link';
+ const git=value.access==='git';
+ document.querySelector('#edit-test').hidden=readOnly||git;
+ document.querySelector('#edit-result').textContent=git?(value.writeVerifiedAt?'Git edit verified.':'Git edits are verified on the first push.') : readOnly?'Connected for reading only.':value.editTest?JSON.stringify(value.editTest,null,2):'Not run yet.';
  renderUsage(value.usage||[]);
- if(announce)result.textContent=readOnly?'Connected. ChatGPT can read this project.':value.linked?(value.editTest&&value.editTest.status==='passed'?'Overleaf reading and editing test passed. If ChatGPT is already connected, return there to continue.':value.verifiedAt?'Overleaf read connection verified. Run the disposable editing test next.':'Overleaf session saved. Click Test connection to verify it.'):'Enter your Overleaf Git URL and token to connect this project.';
+ if(announce)result.textContent=git?'Connected through Git. ChatGPT can read and edit text files with your Overleaf permissions.':readOnly?'Connected. ChatGPT can read this project.':value.linked?(value.editTest&&value.editTest.status==='passed'?'Overleaf reading and editing test passed. If ChatGPT is already connected, return there to continue.':value.verifiedAt?'Overleaf read connection verified. Run the disposable editing test next.':'Overleaf session saved. Click Test connection to verify it.'):'Enter your Overleaf Git URL and token to connect this project.';
 }
 async function act(run){busy=true;const buttons=document.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);result.textContent='Working...';try{await run()}catch{result.textContent='The request failed. Reload the page if needed.'}finally{try{await refresh()}catch{}busy=false;buttons.forEach(b=>b.disabled=false)}}
 function projectId(){
@@ -111,7 +112,7 @@ document.querySelector('#connect-git').onclick=()=>act(async()=>{
  if(!url){result.textContent=messages.GIT_URL_INVALID;return}
  if(!token){result.textContent=messages.GIT_TOKEN_REQUIRED;return}
  const linked=await call('/api/git-link',{url,token});
- if(linked){field.value='';result.textContent='Connected. ChatGPT can read this project.'}
+ if(linked){field.value='';result.textContent='Connected through Git. ChatGPT can read and edit text files with your Overleaf permissions.'}
 });
 document.querySelector('#connect-view').onclick=()=>act(async()=>{
  const field=document.querySelector('#view-link');
