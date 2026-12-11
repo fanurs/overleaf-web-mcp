@@ -20,3 +20,5 @@ file to the existing branch and verifies the remote result. An intervening edit 
 Tracked changes and Overleaf compilation are unavailable over Git. Viewer links remain read-only.
 
 For a local TeX build, read PDF, PNG and JPEG assets with `read_file`. Decode its base64 `content`. If `nextByteOffset` is present, pass it as `byteOffset` on the next read and verify the same revision before joining the bytes.
+
+Use `create_file` with `imageBase64` and a new project-relative `.png` path to add a PNG image. Omit `content`. The Git account must already have push access. The limit is 192000 decoded bytes, and existing files cannot be replaced this way. Verify the result with the tree blob hash or by reading its bytes. No URL fetch or local filesystem access is involved.

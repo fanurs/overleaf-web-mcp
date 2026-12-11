@@ -46,6 +46,7 @@ describe('remote MCP transport and boundaries', () => {
       expect(listed.tools.map(tool => tool.name)).toEqual(['connection_status', ...REMOTE_TOOLS])
       const write = listed.tools.find(tool => tool.name === 'write_file')!
       expect(write.inputSchema.properties).not.toHaveProperty('localPath')
+      expect(listed.tools.find(t => t.name === 'create_file')?.inputSchema.properties).toHaveProperty('imageBase64')
       expect(write.annotations?.destructiveHint).toBe(true)
       const status = await client.callTool({ name: 'connection_status', arguments: {} })
       expect(status.structuredContent).toEqual({ linked: true, projectId })

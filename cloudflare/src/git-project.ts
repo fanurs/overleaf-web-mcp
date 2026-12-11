@@ -14,6 +14,7 @@ import { applyTextEdits } from '../../src/core/text-edits.js'
 import type { WriteMode } from '../../src/overleaf/documents.js'
 import { changeGitTree, gitRevision, gitTextPath, pushGitDocument, validateGitRevision } from './git-write.js'
 import { base64 } from './crypto.js'
+import { gitImagePath } from './git-image.js'
 import { AccountApi } from '../../src/overleaf/account.js'
 import { SectionsApi } from '../../src/overleaf/sections-api.js'
 import { isTextFileName } from '../../src/overleaf/sync.js'
@@ -229,6 +230,9 @@ async function openSnapshot(project: GitProject, dir: string, onWriteVerified?: 
     const blob = new TextEncoder().encode(content)
     if (content.includes('\0') || new TextDecoder('utf-8', { ignoreBOM: true }).decode(blob) !== content)
       throw new McpError('INVALID_ARGUMENT', 'Expected valid UTF-8 document text.')
+    return await storeBlob(path, blob, original)
+  }
+  async function storeBlob(path: string, blob: Uint8Array, original?: string) {
     const oid = await git.writeBlob({ ...repo, blob })
     const response = {
       revision: gitRevision(project.projectId, path, oid),
@@ -312,6 +316,12 @@ async function openSnapshot(project: GitProject, dir: string, onWriteVerified?: 
     },
     get_project_tree: () => Promise.resolve(tree),
     read_file: readProjectFile,
+    createPng: async (a: OperationInput<'create_file'>, bytes: Uint8Array) => {
+      assertWrite(a.projectId, a.writeMode)
+      const path = gitImagePath(a.filePath)
+      if (entries.has(path)) throw new McpError('REVISION_CONFLICT', 'The path already exists.')
+      return await storeBlob(path, bytes)
+    },
     create_file: async (a: OperationInput<'create_file'>) => {
       assertWrite(a.projectId, a.writeMode)
       const path = gitTextPath(a.filePath)

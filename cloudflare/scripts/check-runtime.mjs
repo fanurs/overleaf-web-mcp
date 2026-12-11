@@ -215,7 +215,29 @@ try {
     /REVISION_CONFLICT/u
   )
   assert.match(JSON.stringify(await gitCall('create_file', { ...draft, content: 'overwrite' })), /REVISION_CONFLICT/u)
+  // This single-pixel fixture is unrelated to any owner project.
+  const imageBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg=='
+  const imagePath = { projectId, filePath: 'chapters/illustration.png' }
+  const imageCreated = (await gitCall('create_file', { ...imagePath, imageBase64 })).structuredContent
+  assert.equal(imageCreated?.protocol, 'git')
+  const imageRead = (await gitCall('read_file', imagePath)).structuredContent
+  assert.equal(imageRead?.content, imageBase64)
+  assert.equal(imageRead?.revision, imageCreated.revision)
+  assert.match(JSON.stringify(await gitCall('create_file', { ...imagePath, imageBase64 })), /REVISION_CONFLICT/u)
   const beforeGitCalls = gitRemote.calls.length
+  for (const args of [
+    { ...imagePath, imageBase64, projectId: 'd'.repeat(24) },
+    { ...imagePath, writeMode: 'tracked', imageBase64 },
+    { ...imagePath, filePath: 'image.tex', imageBase64 },
+    { ...imagePath, content: 'ambiguous', imageBase64 },
+    { ...imagePath, filePath: 'new.png', imageBase64: 'AAE=' },
+  ]) {
+    assert.match(
+      JSON.stringify(await gitCall('create_file', args)),
+      /POLICY_DENIED|REVIEW_UNSUPPORTED|INVALID_ARGUMENT/u
+    )
+  }
+
   assert.match(
     JSON.stringify(await gitCall('read_file', { projectId: 'd'.repeat(24), filePath: 'main.tex' })),
     /POLICY_DENIED/u

@@ -14,6 +14,7 @@ import { readBoundedBody } from '../../src/core/bounded-body.js'
 import { createCloudRuntime } from './runtime.js'
 import { runEditTest, type EditTestResult } from './self-test.js'
 import { listGitProject, parseGitProject, withGitSnapshot, type GitProject } from './git-project.js'
+import { decodeGitPng, gitImagePath, MAX_PNG_BYTES } from './git-image.js'
 import { openViewLink } from './view-link.js'
 
 const viewerTools = new Set<RemoteTool>([
@@ -94,7 +95,9 @@ export class SessionController {
           access: data?.access,
           readVerifiedAt: data?.verifiedAt,
           editingVerified: data?.access === 'git' ? !!data.writeVerifiedAt : data?.editTest?.status === 'passed',
-          ...(data?.access === 'git' ? { gitEditing: 'untracked', compilationAvailable: false } : {}),
+          ...(data?.access === 'git'
+            ? { gitEditing: 'untracked', compilationAvailable: false, gitPngCreateMaxBytes: MAX_PNG_BYTES }
+            : {}),
           cloudBrowserSeconds: 0,
           setupUrl: 'https://overleaf-mcp.fanurs.com/connect',
         }
@@ -113,6 +116,14 @@ export class SessionController {
             throw new McpError('POLICY_DENIED', 'Only the selected project can be read.')
           return await withGitSnapshot(data, s => s.read_file(file, byteOffset))
         }
+        let imageRequest: { encoded: unknown } | undefined
+        if (name === 'create_file' && input && typeof input === 'object' && 'imageBase64' in input) {
+          if (data.access !== 'git') throw new McpError('POLICY_DENIED', 'Image creation requires a Git connection.')
+          const { imageBase64, ...rest } = input
+          if ('content' in rest) throw new McpError('INVALID_ARGUMENT', 'Choose text content or a PNG image.')
+          imageRequest = { encoded: imageBase64 }
+          input = rest
+        }
         const parsedInput = parseOperationInput(name, input)
         if ('localPath' in parsedInput) throw new McpError('POLICY_DENIED', 'Server disk paths are not available.')
         if (data.access === 'git') {
@@ -124,10 +135,17 @@ export class SessionController {
             throw new McpError('POLICY_DENIED', 'The Git connection supports document reads and untracked edits only.')
           if ('writeMode' in parsedInput && parsedInput.writeMode === 'tracked')
             throw new McpError('REVIEW_UNSUPPORTED', 'Git does not support tracked changes.')
+          let png: { file: ReturnType<typeof parseOperationInput<'create_file'>>; bytes: Uint8Array } | undefined
+          if (imageRequest) {
+            const file = parseOperationInput('create_file', input)
+            gitImagePath(file.filePath)
+            png = { file, bytes: decodeGitPng(imageRequest.encoded) }
+          }
           let verified = false
           const result = await withGitSnapshot(
             data,
             async snapshot => {
+              if (png) return await snapshot.createPng(png.file, png.bytes)
               if (!Object.hasOwn(snapshot, name)) throw new McpError('POLICY_DENIED', 'Unsupported Git operation.')
               const call = snapshot[name as keyof typeof snapshot] as (args: unknown) => Promise<unknown>
               return await call(parsedInput)
