@@ -15,6 +15,7 @@ below. Before 1.0.0, a minor or patch release could change them, and each such c
 
 - The private Cloudflare adapter accepts Overleaf Git credentials for access to
   one project. In Git mode, `read_file` returns `protocol: "git"` and a file-scoped Git revision. Untracked document creation, full-file, targeted and section edits use a verified fast-forward push.
+  Git `create_file` can also add a bounded PNG at a new project path using `imageBase64`, with the same verified push and conflict checks.
   Git figure reads return bounded base64 chunks of the original PDF, PNG, or JPEG for local builds.
   Both it and `get_project_tree` report `trackChangesActive: null` because Git does not
   expose the live editor setting.
